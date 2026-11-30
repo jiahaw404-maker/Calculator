@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>交易计算器</title>
+<style>
+:root{--bg:#f3f1ec;--card:#fff;--ink:#1c1f24;--mute:#6b7280;--line:#d9d6cd;--accent:#1f4d3a;--accent-ink:#fff;--pos:#14724a;--neg:#b3261e;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14171a;--card:#1d2126;--ink:#eceae4;--mute:#9aa1aa;--line:#2f353c;--accent:#6fcf9f;--accent-ink:#0f1a14;--pos:#6fcf9f;--neg:#ff8a80}}
+:root[data-theme="dark"]{--bg:#14171a;--card:#1d2126;--ink:#eceae4;--mute:#9aa1aa;--line:#2f353c;--accent:#6fcf9f;--accent-ink:#0f1a14;--pos:#6fcf9f;--neg:#ff8a80}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,"PingFang SC","Noto Sans SC","Segoe UI",sans-serif}
+main{max-width:520px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:22px;margin:0 0 14px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+label{display:block;font-size:13px;color:var(--mute)}
+input,select{width:100%;margin-top:4px;padding:10px;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.full{grid-column:1/-1}
+.seg{display:flex;gap:8px}
+.seg button{flex:1;padding:10px;font:inherit;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:8px;cursor:pointer}
+.seg button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+h2{font-size:15px;margin:0 0 8px}
+.row{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
+.row:first-of-type{border-top:0}
+.row span:first-child{color:var(--mute)}
+.row b{font-variant-numeric:tabular-nums;text-align:right}
+.note{font-size:12px;color:var(--mute);margin:6px 0 0}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>交易计算器</h1>
+
+<div class="panel">
+  <div class="grid">
+    <label class="full">品种
+      <select id="sym"></select>
+    </label>
+    <label>合约量<input id="size" type="number" inputmode="decimal"></label>
+    <label>1 点 =（价格）<input id="pt" type="number" inputmode="decimal" step="any"></label>
+    <label>当前价格<input id="price" type="number" inputmode="decimal" step="any"></label>
+    <label>手数<input id="lots" type="number" inputmode="decimal" step="any" value="1"></label>
+    <label>杠杆 1:<input id="lev" type="number" inputmode="decimal" value="100"></label>
+    <label>点差（点）<input id="spread" type="number" inputmode="decimal" step="any" value="24"></label>
+    <label class="full">每手返佣（USD，固定）<input id="rval" type="number" inputmode="decimal" step="any" value="30"></label>
+    <label id="qbox" hidden><span id="qlab"></span><input id="qusd" type="number" inputmode="decimal" step="any"></label>
+    <label id="bbox" hidden><span id="blab"></span><input id="busd" type="number" inputmode="decimal" step="any"></label>
+  </div>
+  <p class="note" id="fxnote" hidden>该品种不是美元报价，需要填写货币兑美元汇率来换算成 USD（已预填参考值，请按实时汇率修改）。</p>
+  <p class="note">合约量与点值可修改，当前价格仅为占位参考，请按平台合约规格和实时价格核对。</p>
+</div>
+
+<div class="panel">
+  <h2>开仓结果</h2>
+  <div class="row"><span>每点价值（1 手）</span><b id="o_pv"></b></div>
+  <div class="row"><span>所需保证金</span><b id="o_margin"></b></div>
+  <div class="row"><span>点差成本</span><b id="o_spread"></b></div>
+  <div class="row"><span>返佣</span><b id="o_rebate"></b></div>
+</div>
+
+<div class="panel">
+  <h2>浮动盈亏</h2>
+  <div class="seg" id="dir"><button data-d="1" class="on">买入</button><button data-d="-1">卖出</button></div>
+  <div class="grid" style="margin-top:10px">
+    <label>开仓价<input id="open" type="number" inputmode="decimal" step="any"></label>
+    <label>平仓价<input id="close" type="number" inputmode="decimal" step="any"></label>
+  </div>
+  <div class="row" style="margin-top:10px"><span>盈亏</span><b id="o_pnl"></b></div>
+  <div class="row"><span>变动点数</span><b id="o_pts"></b></div>
+</div>
+</main>
+
+<script>
+// mode: usd 美元报价 | usdb 美元为基础货币 | quote 非美元报价的标的 | cross 外汇交叉盘
+var P={},G=[];
+var RATE={JPY:0.0067,CAD:0.73,CHF:1.11,AUD:0.65,NZD:0.6,GBP:1.27,EUR:1.08,CNH:0.139,HKD:0.128,USD:1};
+function grp(name,items){G.push({g:name,k:items.map(function(i){return i[0]})});items.forEach(function(i){
+  var s=i[0];P[s]={n:s+" "+i[1],size:i[2],price:i[3],mode:i[4]||"usd",pt:i[5]||0.01,qc:i[6],bc:i[7]}})}
+function fx(s,d,price){var b=s.slice(0,3),q=s.slice(3),m=q==="USD"?"usd":b==="USD"?"usdb":"cross";
+  return [s,d,100000,price,m,q==="JPY"?0.001:0.00001,q,b]}
+grp("外汇",[
+fx("AUDCAD","澳元兑加元",0.9),fx("AUDCHF","澳元兑瑞郎",0.52),fx("AUDJPY","澳元兑日元",98),fx("AUDNZD","澳元兑纽元",1.1),fx("AUDUSD","澳元兑美元",0.65),
+fx("CADCHF","加元兑瑞郎",0.58),fx("CADJPY","加元兑日元",108),fx("CHFJPY","瑞郎兑日元",185),
+fx("EURAUD","欧元兑澳元",1.65),fx("EURCAD","欧元兑加元",1.5),fx("EURCHF","欧元兑瑞郎",0.93),fx("EURGBP","欧元兑英镑",0.84),fx("EURJPY","欧元兑日元",160),fx("EURNZD","欧元兑纽元",1.8),fx("EURUSD","欧元兑美元",1.08),
+fx("GBPAUD","英镑兑澳元",1.95),fx("GBPCAD","英镑兑加元",1.8),fx("GBPCHF","英镑兑瑞郎",1.1),fx("GBPJPY","英镑兑日元",190),fx("GBPNZD","英镑兑纽元",2.1),fx("GBPUSD","英镑兑美元",1.27),
+fx("NZDCAD","纽元兑加元",0.82),fx("NZDCHF","纽元兑瑞郎",0.48),fx("NZDJPY","纽元兑日元",90),fx("NZDUSD","纽元兑美元",0.6),
+fx("USDCAD","美元兑加元",1.36),fx("USDCNH","美元兑离岸人民币",7.2),fx("USDCHF","美元兑瑞郎",0.9),fx("USDHKD","美元兑港币",7.8),fx("USDJPY","美元兑日元",150),fx("USDSGD","美元兑新加坡元",1.34)]);
+grp("贵金属",[
+["XAGUSD","白银兑美元",5000,50,"usd",0.001],["XAUUSD","黄金兑美元",100,4000],["XAUUSD247","247 黄金",1,4000],
+["XAUCNH","黄金兑人民币",100,28000,"quote",0.01,"CNH"],["Gold_Dec","黄金 期货",100,4000]]);
+grp("能源",[["UKOUSD","布伦特原油兑美元",1000,75],["USOUSD","WTI 原油兑美元",1000,70]]);
+grp("指数",[
+["100GBP","英国富时 100 指数",10,8000,"quote",0.01,"GBP"],["D30EUR","德国法兰克福 DAX 指数",10,20000,"quote",0.01,"EUR"],
+["H33HKD","香港恒生指数",100,20000,"quote",0.01,"HKD"],["NASUSD","纳斯达克 100 指数",10,20000],
+["SPXUSD","标普 500 指数",100,6000],["U30USD","道琼斯工业平均指数",10,44000]]);
+grp("股票 CFD",[
+["AAPL","苹果公司",100,230],["AMZN","亚马逊公司",100,210],["BABA","阿里巴巴集团",100,100],["GOOGL","谷歌公司",100,180],["META","Meta 平台",100,600],
+["MSFT","微软公司",100,420],["NFLX","奈飞公司",100,900],["NVDA","英伟达公司",100,140],["TSLA","特斯拉汽车",100,350]]);
+grp("加密货币",[
+["BCHUSD","比特币现金兑美元",100,450],["BTCUSD","比特币兑美元",1,90000],["ETHUSD","以太坊兑美元",10,3200],
+["LTCUSD","莱特币兑美元",100,100],["RPLUSD","瑞波币兑美元",10000,2.5,"usd",0.0001]]);
+
+var $=function(i){return document.getElementById(i)};
+var dir=1,cur=null,sel=$("sym");
+G.forEach(function(g){var og=document.createElement("optgroup");og.label=g.g;
+  g.k.forEach(function(k){var o=document.createElement("option");o.value=k;o.textContent=k;og.appendChild(o)});sel.appendChild(og)});
+
+function pick(){
+  cur=P[sel.value];
+  $("size").value=cur.size;$("pt").value=cur.pt;$("price").value=cur.price;
+  $("open").value=cur.price;$("close").value=cur.price;
+  var q=cur.mode==="quote"||cur.mode==="cross",c=cur.mode==="cross";
+  $("qbox").hidden=true;$("bbox").hidden=true;$("fxnote").hidden=true;
+  if(q){$("qlab").textContent="1 "+cur.qc+" = ? USD";$("qusd").value=RATE[cur.qc]||1}
+  if(c){$("blab").textContent="1 "+cur.bc+" = ? USD";$("busd").value=RATE[cur.bc]||1}
+  calc();
+}
+function n(id){var v=parseFloat($(id).value);return isFinite(v)?v:0}
+function usd(v,d){
+  var s=Math.abs(v).toLocaleString("en-US",{minimumFractionDigits:d==null?2:d,maximumFractionDigits:d==null?2:d});
+  return (v<0?"-":"")+"$"+s;
+}
+function calc(){
+  var size=n("size"),pt=n("pt"),price=n("price"),lots=n("lots"),lev=n("lev")||1;
+  var spread=n("spread"),rv=n("rval"),open=n("open"),close=n("close");
+  var bU,qU,m=cur.mode;
+  if(m==="usd"){bU=price;qU=1}
+  else if(m==="usdb"){bU=1;qU=price?1/price:0}
+  else if(m==="quote"){qU=n("qusd");bU=price*qU}
+  else{qU=n("qusd");bU=n("busd")}
+  var pv=pt*size*qU,margin=bU*size*lots/lev,sc=spread*pv*lots,rb=rv*lots;
+  var pnl=dir*(close-open)*size*lots*qU;
+  $("o_pv").textContent=usd(pv,4).replace(/\.?0+$/,"");
+  $("o_margin").textContent=usd(margin);
+  $("o_spread").textContent=usd(sc);
+  $("o_rebate").textContent=usd(rb);
+  var e=$("o_pnl");e.textContent=usd(pnl);e.style.color=pnl>0?"var(--pos)":pnl<0?"var(--neg)":"inherit";
+  $("o_pts").textContent=pt?(dir*(close-open)/pt).toFixed(1):"0";
+}
+sel.addEventListener("change",pick);
+["size","pt","price","lots","lev","spread","rval","open","close","qusd","busd"].forEach(function(i){$(i).addEventListener("input",calc)});
+$("price").addEventListener("input",function(){$("open").value=$("price").value;$("close").value=$("price").value;calc()});
+document.querySelectorAll("#dir button").forEach(function(b){
+  b.addEventListener("click",function(){
+    dir=parseInt(b.dataset.d,10);
+    document.querySelectorAll("#dir button").forEach(function(x){x.classList.toggle("on",x===b)});
+    calc();
+  });
+});
+pick();
+</script>
+</body>
+</html>
